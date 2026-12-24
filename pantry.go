@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	gopath "path"
 	"regexp"
 	"strings"
 )
@@ -395,5 +394,3 @@ func storagePath(bucket, objectPath string) string {
 }
 
 func escapePath(p string) string { return url.PathEscape(p) }
-
-var _ = gopath.Join // keep path import for parity with helpers below

@@ -31,13 +31,13 @@ type RealtimeChannel struct {
 	handlers map[string][]ChangeHandler
 }
 
-type channelFilter struct {
+type ChannelFilter struct {
 	Event string
 	Table string
 }
 
 // On registers a handler for a table/event pair.
-func (c *RealtimeChannel) On(filter channelFilter, cb ChangeHandler) *RealtimeChannel {
+func (c *RealtimeChannel) On(filter ChannelFilter, cb ChangeHandler) *RealtimeChannel {
 	if c.handlers == nil {
 		c.handlers = map[string][]ChangeHandler{}
 	}
