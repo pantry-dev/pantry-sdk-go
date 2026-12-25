@@ -20,6 +20,12 @@ implementation. Format follows
 - `Count(ctx)` terminal call returning the server-side filtered total
   (the list envelope's `Total`), and `ExecuteList` returning the full
   `ListResult` envelope.
+- Typed database schema & permissions on the client: `ListCollections`,
+  `GetCollection`, `CreateCollection`, `DeleteCollection`, `AddField`,
+  `ListPermissions`, `SetPermissions`, `DeletePermissions` (service key
+  required by the API).
+- Query builder `Or()`: combines the flat filter group with OR instead
+  of AND.
 
 Initial implementation (predates this changelog):
 

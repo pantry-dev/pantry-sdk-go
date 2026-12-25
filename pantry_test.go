@@ -129,6 +129,92 @@ func TestCountReturnsTotal(t *testing.T) {
 	}
 }
 
+func TestOrFilterGroup(t *testing.T) {
+	var gotURL string
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		gotURL = r.URL.String()
+		writeEnvelope(w, 200, map[string]any{"items": []any{}, "total": 0, "limit": 25, "offset": 0})
+	})
+	defer srv.Close()
+
+	c := pantry.NewClient(pantry.Options{URL: srv.URL + "/v1/projects/prj_1", Key: "key_anon"})
+	if _, err := c.From("tasks").Eq("done", false).Eq("title", "x").Or().Execute(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotURL, "%22op%22%3A%22or%22") && !strings.Contains(gotURL, `"op":"or"`) {
+		t.Fatalf("filter in url = %s, want op or", gotURL)
+	}
+}
+
+func TestCollectionAndPermissionMethods(t *testing.T) {
+	type call struct {
+		method, path, body string
+	}
+	var calls []call
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		calls = append(calls, call{r.Method, r.URL.Path, string(body)})
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/collections"):
+			writeEnvelope(w, 200, map[string]any{
+				"items": []map[string]any{{"id": "col_1", "name": "tasks", "fields": []any{}}},
+				"total": 1, "limit": 1, "offset": 0,
+			})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/permissions"):
+			writeEnvelope(w, 200, map[string]any{
+				"items": []map[string]any{{"collection": "tasks", "subject_type": "anon", "subject_id": "*", "actions": []string{"read"}}},
+				"total": 1, "limit": 1, "offset": 0,
+			})
+		default:
+			writeEnvelope(w, 201, map[string]any{"id": "col_1", "name": "tasks", "collection": "tasks", "subject_type": "anon", "subject_id": "*"})
+		}
+	})
+	defer srv.Close()
+
+	c := pantry.NewServiceClient(pantry.Options{URL: srv.URL + "/v1/projects/prj_1", Key: "key_service"})
+	ctx := context.Background()
+
+	cols, err := c.ListCollections(ctx)
+	if err != nil || len(cols) != 1 || cols[0].Name != "tasks" {
+		t.Fatalf("cols=%+v err=%v", cols, err)
+	}
+	if _, err := c.CreateCollection(ctx, "tasks", []pantry.Field{{Name: "title", Type: "string", Required: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls[1].method != http.MethodPost || !strings.Contains(calls[1].body, `"required":true`) {
+		t.Fatalf("create call = %+v", calls[1])
+	}
+	if _, err := c.AddField(ctx, "tasks", pantry.Field{Name: "done", Type: "boolean"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(calls[2].path, "/collections/tasks/fields") {
+		t.Fatalf("addField path = %s", calls[2].path)
+	}
+	if err := c.DeleteCollection(ctx, "tasks"); err != nil {
+		t.Fatal(err)
+	}
+	if calls[3].method != http.MethodDelete {
+		t.Fatalf("delete call = %+v", calls[3])
+	}
+
+	perms, err := c.ListPermissions(ctx, "tasks")
+	if err != nil || len(perms) != 1 || perms[0].SubjectType != "anon" {
+		t.Fatalf("perms=%+v err=%v", perms, err)
+	}
+	if _, err := c.SetPermissions(ctx, "tasks", pantry.PermissionInput{SubjectType: "anon", Actions: []string{"read"}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls[5].method != http.MethodPut || !strings.Contains(calls[5].body, `"subject_id":"*"`) {
+		t.Fatalf("setPermissions call = %+v", calls[5])
+	}
+	if err := c.DeletePermissions(ctx, "tasks", "anon", ""); err != nil {
+		t.Fatal(err)
+	}
+	if calls[6].method != http.MethodDelete || !strings.Contains(calls[6].body, `"subject_id":"*"`) {
+		t.Fatalf("deletePermissions call = %+v", calls[6])
+	}
+}
+
 func TestErrorEnvelope(t *testing.T) {
 	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

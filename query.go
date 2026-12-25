@@ -34,6 +34,7 @@ type QueryBuilder struct {
 	h          *httpClient
 	table      string
 	conds      []condition
+	groupOp    string // "" (and) | "or"
 	sorts      []sortField
 	rangeFrom  *int
 	rangeCount *int
@@ -120,6 +121,13 @@ func (q *QueryBuilder) Is(field string, value any) *QueryBuilder {
 // IsNot adds a field IS NOT value filter.
 func (q *QueryBuilder) IsNot(field string, value any) *QueryBuilder {
 	return q.add(field, "isnot", value, nil)
+}
+
+// Or combines every condition with OR instead of AND. The API filter is one
+// flat group, so this flips the whole group; there is no mixed AND/OR.
+func (q *QueryBuilder) Or() *QueryBuilder {
+	q.groupOp = "or"
+	return q
 }
 
 // Order sorts by field. ascending=false sorts descending.
@@ -302,7 +310,11 @@ func (q *QueryBuilder) rowsPath(suffix string) string {
 func (q *QueryBuilder) queryString() string {
 	vals := url.Values{}
 	if len(q.conds) > 0 {
-		raw, _ := json.Marshal(conditionGroup{Op: "and", Conditions: q.conds})
+		op := q.groupOp
+		if op == "" {
+			op = "and"
+		}
+		raw, _ := json.Marshal(conditionGroup{Op: op, Conditions: q.conds})
 		vals.Set("filter", string(raw))
 	}
 	if len(q.sorts) > 0 {

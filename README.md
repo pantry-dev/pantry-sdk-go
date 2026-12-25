@@ -84,6 +84,24 @@ Batasan:
 
 Policy server tetap berlaku: tanpa grant tetap 401/403, row filter di server.
 
+## Schema & permissions (service client)
+
+Method bertipe untuk schema dan grant collection (server menolak anon key):
+
+```go
+service.CreateCollection(ctx, "notes", []pantry.Field{{Name: "body", Type: "string", Required: true}})
+service.AddField(ctx, "notes", pantry.Field{Name: "pinned", Type: "boolean"})
+collections, _ := service.ListCollections(ctx)
+service.SetPermissions(ctx, "notes", pantry.PermissionInput{
+    SubjectType: "anon", Actions: []string{"read"}, // Using/Check opsional
+})
+service.DeletePermissions(ctx, "notes", "anon", "") // subject_id tersimpan "*"
+service.DeleteCollection(ctx, "notes")
+```
+
+Filter builder menggabungkan semua kondisi dengan AND, atau OR setelah
+`.Or()`. API hanya punya satu grup datar (tanpa AND/OR campuran).
+
 ## SQL read-only untuk service client
 
 ```go
