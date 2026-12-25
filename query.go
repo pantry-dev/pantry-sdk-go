@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 )
 
@@ -138,14 +139,12 @@ func (q *QueryBuilder) Range(from, to int) *QueryBuilder {
 	return q
 }
 
-// Count is a Supabase-compatibility no-op (the list envelope carries total).
-func (q *QueryBuilder) Count() *QueryBuilder { return q }
-
 // Select is a Supabase-compatibility no-op: Pantry returns rows directly.
 func (q *QueryBuilder) Select(_ ...string) *QueryBuilder { return q }
 
-// Insert sets insert mode with one row (or the first element of a slice payload
-// is not expanded — the API creates one row per call, matching the JS SDK).
+// Insert sets insert mode with one row, or a slice of rows. The API creates
+// one row per call, so a slice is inserted row by row in order at Execute
+// time; a failure midway leaves earlier rows in place.
 func (q *QueryBuilder) Insert(values any) *QueryBuilder {
 	q.mode = "insert"
 	q.payload = values
@@ -159,9 +158,6 @@ func (q *QueryBuilder) Update(values any) *QueryBuilder {
 	q.payload = values
 	return q
 }
-
-// Upsert is an alias for Insert (Pantry has no native upsert endpoint).
-func (q *QueryBuilder) Upsert(values any) *QueryBuilder { return q.Insert(values) }
 
 // Delete sets delete mode.
 func (q *QueryBuilder) Delete() *QueryBuilder { q.mode = "delete"; return q }
@@ -182,18 +178,15 @@ func (q *QueryBuilder) ByID(ctx context.Context, id string) (Row, error) {
 func (q *QueryBuilder) Execute(ctx context.Context) ([]Row, error) {
 	switch q.mode {
 	case "insert":
-		values := q.payload
-		if arr, ok := values.([]any); ok && len(arr) > 0 {
-			values = arr[0]
+		created := []Row{}
+		for _, value := range insertValues(q.payload) {
+			var row Row
+			if err := q.h.doJSON(ctx, http.MethodPost, q.rowsPath(""), value, &row); err != nil {
+				return nil, err
+			}
+			created = append(created, row)
 		}
-		if arr, ok := values.([]Row); ok && len(arr) > 0 {
-			values = arr[0]
-		}
-		var created Row
-		if err := q.h.doJSON(ctx, http.MethodPost, q.rowsPath(""), values, &created); err != nil {
-			return nil, err
-		}
-		return []Row{created}, nil
+		return created, nil
 	case "update":
 		if q.singleID != "" {
 			var updated Row
@@ -236,11 +229,59 @@ func (q *QueryBuilder) Execute(ctx context.Context) ([]Row, error) {
 		}
 		return []Row{}, nil
 	}
-	var list ListResult
-	if err := q.h.doJSON(ctx, http.MethodGet, q.rowsPath("")+q.queryString(), nil, &list); err != nil {
+	list, err := q.ExecuteList(ctx)
+	if err != nil {
 		return nil, err
 	}
 	return list.Items, nil
+}
+
+// ExecuteList runs a select and returns the full list envelope, including the
+// server-side total of rows matching the filters.
+func (q *QueryBuilder) ExecuteList(ctx context.Context) (ListResult, error) {
+	var list ListResult
+	if err := q.h.doJSON(ctx, http.MethodGet, q.rowsPath("")+q.queryString(), nil, &list); err != nil {
+		return ListResult{}, err
+	}
+	return list, nil
+}
+
+// Count returns the server-side total of rows matching the current filters.
+// Pagination and sorting do not affect the total, so they are dropped for the
+// count request (the filtered set is what the server counts).
+func (q *QueryBuilder) Count(ctx context.Context) (int, error) {
+	from, count, sorts := q.rangeFrom, q.rangeCount, q.sorts
+	q.rangeFrom, q.rangeCount, q.sorts = nil, nil, nil
+	defer func() { q.rangeFrom, q.rangeCount, q.sorts = from, count, sorts }()
+	list, err := q.ExecuteList(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return list.Total, nil
+}
+
+// insertValues expands a slice payload into one value per row. A non-slice
+// payload is a single row.
+func insertValues(payload any) []any {
+	switch arr := payload.(type) {
+	case []any:
+		return arr
+	case []map[string]any: // []Row is this same type (Row is an alias).
+		out := make([]any, len(arr))
+		for i, row := range arr {
+			out[i] = row
+		}
+		return out
+	}
+	v := reflect.ValueOf(payload)
+	if v.Kind() == reflect.Slice && v.Type().Elem().Kind() != reflect.Uint8 {
+		out := make([]any, v.Len())
+		for i := range out {
+			out[i] = v.Index(i).Interface()
+		}
+		return out
+	}
+	return []any{payload}
 }
 
 // Fetch is an alias for Execute.

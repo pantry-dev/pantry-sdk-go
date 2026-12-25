@@ -76,7 +76,11 @@ Batasan:
 - `Update`/`Delete` ber-filter mengambil row yang cocok lalu PATCH/DELETE satu
   per satu — API tidak punya bulk mutation.
 - Rows adalah `pantry.Row` = `map[string]any`.
-- `Insert` dengan slice hanya memakai elemen pertama.
+- `Insert` dengan slice membuat satu row per POST, berurutan; kegagalan di
+  tengah meninggalkan row sebelumnya tersimpan.
+- `Count(ctx)` terminal mengembalikan total server untuk filter saat ini;
+  `ExecuteList` mengembalikan envelope penuh (`Items`/`Total`/…).
+- Tidak ada `Upsert`: API tidak menyediakan endpoint upsert.
 
 Policy server tetap berlaku: tanpa grant tetap 401/403, row filter di server.
 

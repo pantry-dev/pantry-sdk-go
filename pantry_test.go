@@ -3,6 +3,7 @@ package pantry_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,61 @@ func TestInsertUsesPost(t *testing.T) {
 	}
 	if rows[0]["_id"] != "rec_9" {
 		t.Fatalf("rows = %v", rows)
+	}
+}
+
+func TestInsertSlicePostsEachRow(t *testing.T) {
+	var bodies []string
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		var row map[string]any
+		_ = json.Unmarshal(body, &row)
+		writeEnvelope(w, 201, map[string]any{"_id": "rec_" + fmt.Sprint(row["title"]), "title": row["title"]})
+	})
+	defer srv.Close()
+
+	c := pantry.NewServiceClient(pantry.Options{URL: srv.URL + "/v1/projects/prj_1", Key: "key_service"})
+	rows, err := c.From("tasks").Insert([]any{
+		map[string]any{"title": "a"},
+		map[string]any{"title": "b"},
+	}).Execute(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 || len(rows) != 2 || rows[0]["title"] != "a" || rows[1]["title"] != "b" {
+		t.Fatalf("bodies=%v rows=%v", bodies, rows)
+	}
+}
+
+func TestCountReturnsTotal(t *testing.T) {
+	var gotURL string
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		gotURL = r.URL.String()
+		writeEnvelope(w, 200, map[string]any{
+			"items": []map[string]any{{"_id": "rec_1"}, {"_id": "rec_2"}},
+			"total": 42, "limit": 25, "offset": 0,
+		})
+	})
+	defer srv.Close()
+
+	c := pantry.NewClient(pantry.Options{URL: srv.URL + "/v1/projects/prj_1", Key: "key_anon"})
+	n, err := c.From("tasks").Eq("done", false).Limit(2).Count(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 42 {
+		t.Fatalf("count = %d, want 42 (envelope total, not page size)", n)
+	}
+	if strings.Contains(gotURL, "limit=") || strings.Contains(gotURL, "offset=") {
+		t.Fatalf("count request must drop pagination, url = %s", gotURL)
+	}
+	list, err := c.From("tasks").Limit(2).ExecuteList(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.Total != 42 || len(list.Items) != 2 {
+		t.Fatalf("list = %+v", list)
 	}
 }
 
