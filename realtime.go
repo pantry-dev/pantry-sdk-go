@@ -102,6 +102,16 @@ func (c *RealtimeChannel) Stream(ctx context.Context, fn func(PostgresChange)) e
 	if c.ClientID != "" {
 		vals.Set("client", c.ClientID)
 	}
+	// Headers below are the primary credential transport; the query fallback
+	// keeps behaviour identical to the JS SDK for transports that cannot set
+	// headers (and behind proxies that strip them). The server only honours
+	// a client key from the query string.
+	if c.h.apiKey != "" {
+		vals.Set("key", c.h.apiKey)
+	}
+	if tok := c.h.token(); tok != "" {
+		vals.Set("access_token", tok)
+	}
 	reqURL := c.h.projectURL("realtime", "/subscribe") + "?" + vals.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
